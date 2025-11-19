@@ -1,0 +1,265 @@
+#include <iostream>
+#include <fstream>
+#include <vector>
+#include <map>
+#include <string>
+#include <ctime>
+#include <cstdlib>
+#include <iomanip>
+
+using namespace std;
+
+// ==================== DATA STRUCTURE ====================
+struct PaymentDetails
+{
+	int paymentId;
+	string paymentMethod;
+	double amount;
+	string status;
+	string authorizationCode;
+};
+
+// ============== PAYMENT PROCESSOR CLASS ====================
+class PaymentProcessor
+{
+  private:
+	static int nextPaymentId;
+	PaymentDetails *currentPayment;
+	vector<PaymentDetails *> transactions;
+	ofstream logFile;
+
+  public:
+	// ============== CONSTRUCTOR & DESTRUCTOR ====================
+	PaymentProcessor() : currentPayment(nullptr)
+	{
+		nextPaymentId = 1001;
+		logFile.open("payment_errors.log", ios::app);
+	}
+
+	~PaymentProcessor()
+	{
+		if (currentPayment)
+			delete currentPayment;
+		for (auto *t : transactions)
+			delete t;
+		if (logFile.is_open())
+			logFile.close();
+	}
+
+	// ================== CASH PAYMENT PROCESS ====================
+	bool processCash(double amount, double tendered)
+	{
+		if (tendered < amount)
+		{
+			cout << "ERROR: Insufficient cash!\n";
+			logFile << "Cash payment failed: insufficient funds\n";
+			return false;
+		}
+
+		currentPayment = new PaymentDetails{nextPaymentId++, "Cash", amount, "Completed", "CASH-" + to_string(rand() % 10000)};
+		cout << "=== CASH PAYMENT ===\nAmount: $" << amount << "\nChange: $" << (tendered - amount) << "\nStatus: APPROVED\n";
+		transactions.push_back(currentPayment);
+		saveToFile();
+		return true;
+	}
+
+	// ================== CARD PAYMENT PROCESS ====================
+	bool processCard(double amount, string cardNum, string cardType)
+	{
+		if (cardNum.length() != 16)
+		{
+			cout << "ERROR: Invalid card!\n";
+			return false;
+		}
+
+		currentPayment = new PaymentDetails{nextPaymentId++, cardType, amount, "Processing", ""};
+
+		cout << "=== " << cardType << " PAYMENT ===\nAmount: $" << amount << "\nCard: **** **** **** " << cardNum.substr(12) << "\n";
+
+		// ============== SIMULATE CARD PROCESSING ====================
+		if (rand() % 100 < 80)
+		{
+			currentPayment->status = "Completed";
+			currentPayment->authorizationCode = "AUTH-" + to_string(rand() % 100000);
+			cout << "Status: APPROVED\nAuth: " << currentPayment->authorizationCode << endl;
+		}
+		else
+		{
+			currentPayment->status = "Failed";
+			cout << "Status: DECLINED\n";
+			logFile << "Card payment declined\n";
+		}
+
+		transactions.push_back(currentPayment);
+		saveToFile();
+		return currentPayment->status == "Completed";
+	}
+
+	// ================= MOBILE PAYMENT PROCESS ====================
+	bool processMobile(double amount, string provider)
+	{
+		string providers[] = {"PayPal", "Apple Pay", "Google Pay"};
+		bool valid = false;
+		for (string p : providers)
+			if (provider == p)
+				valid = true;
+
+		if (!valid)
+		{
+			cout << "ERROR: Invalid provider!\n";
+			return false;
+		}
+
+		currentPayment = new PaymentDetails{nextPaymentId++, provider, amount, "Processing", ""};
+		cout << "=== MOBILE PAYMENT ===\nAmount: $" << amount << "\nProvider: " << provider << "\n";
+
+		// ============ SIMULATE MOBILE PROCESSING ====================
+		if (rand() % 100 < 90)
+		{
+			currentPayment->status = "Completed";
+			currentPayment->authorizationCode = "MOB-" + to_string(rand() % 10000);
+			cout << "Status: COMPLETED\n";
+		}
+		else
+		{
+			currentPayment->status = "Failed";
+			cout << "Status: TIMEOUT\n";
+			logFile << "Mobile payment timeout\n";
+		}
+
+		transactions.push_back(currentPayment);
+		saveToFile();
+		return currentPayment->status == "Completed";
+	}
+
+	// ============ TRANSACTION HISTORY PROCESS ====================
+	void showHistory()
+	{
+		if (transactions.empty())
+		{
+			cout << "No transactions.\n";
+			return;
+		}
+
+		cout << "=== TRANSACTION HISTORY ===\n";
+		double total = 0;
+		int completed = 0;
+
+		// ================ DISPLAY ALL TRANSACTIONS ==================
+		for (size_t i = 0; i < transactions.size(); i++)
+		{
+			PaymentDetails *t = transactions[i];
+			cout << (i + 1) << ". PAY-" << t->paymentId << " | " << t->paymentMethod
+				 << " | $" << t->amount << " | " << t->status << endl;
+			if (t->status == "Completed")
+			{
+				total += t->amount;
+				completed++;
+			}
+		}
+
+		// ========== CALCULATE SUMMARY STATISTICS ===============
+		cout << "Total: $" << total << " | Success: " << (completed * 100 / transactions.size()) << "%\n";
+	}
+
+  private:
+  
+	void saveToFile()
+	{
+		// ==================== SAVE TO TEXT FILE ====================
+		ofstream file("transactions.txt");
+		if (file.is_open())
+		{
+			for (PaymentDetails *t : transactions)
+			{
+				file << "PAY-" << t->paymentId << "|" << t->paymentMethod << "|$"
+					 << t->amount << "|" << t->status << "|" << t->authorizationCode << endl;
+			}
+			file.close();
+		}
+
+		// ================= CREATE BINARY BACKUP ====================
+		ofstream bin("daily_backup.bin", ios::binary);
+		int count = transactions.size();
+		bin.write(reinterpret_cast<char *>(&count), sizeof(count));
+		bin.close();
+	}
+};
+
+// ================== INITIALIZE STATIC VARIABLE ====================
+int PaymentProcessor::nextPaymentId = 1001;
+
+// ==================== MAIN APPLICATION LOOP ====================
+void runPOS()
+{
+	PaymentProcessor processor;
+	int choice;
+	double amount, tendered;
+	string cardNum, provider;
+
+	cout << "=== SIMPLE POS SYSTEM ===\n";
+
+	do
+	{
+		// ==================== DISPLAY MENU ====================
+		cout << "\n1. Cash\n2. Credit Card\n3. Debit Card\n4. Mobile\n5. History\n6. Exit\nChoice: ";
+		cin >> choice;
+
+		// ===================  USER CHOICE HANDLiNG====================
+		switch (choice)
+		{
+		case 1: // ============== CASH PAYMENT FLOW ====================
+			cout << "Amount: $";
+			cin >> amount;
+			cout << "Cash tendered: $";
+			cin >> tendered;
+			processor.processCash(amount, tendered);
+			break;
+
+		case 2: // ================ CREDIT CARD FLOW ====================
+			cout << "Amount: $";
+			cin >> amount;
+			cout << "Card number (16 digits): ";
+			cin >> cardNum;
+			processor.processCard(amount, cardNum, "Credit Card");
+			break;
+
+		case 3: // ================= DEBIT CARD FLOW ====================
+			cout << "Amount: $";
+			cin >> amount;
+			cout << "Card number (16 digits): ";
+			cin >> cardNum;
+			processor.processCard(amount, cardNum, "Debit Card");
+			break;
+
+		case 4: // ============= MOBILE PAYMENT FLOW ====================
+			cout << "Amount: $";
+			cin >> amount;
+			cout << "Provider: ";
+			cin >> provider;
+			processor.processMobile(amount, provider);
+			break;
+
+		case 5: // =============== VIEW HISTORY FLOW ====================
+			processor.showHistory();
+			break;
+
+		case 6: // ==================== EXIT PROCESS ====================
+			cout << "Goodbye!\n";
+			break;
+
+		default: // ==================== ERROR HANDLING =================
+			cout << "Invalid choice!\n";
+		}
+	} while (choice != 6);
+}
+
+// ==================== PROGRAM ENTRY POINT ====================
+int main()
+{
+	srand(time(0));
+	runPOS();		
+	return 0;
+	
+	
+}
